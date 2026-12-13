@@ -7,7 +7,7 @@ Build-stamping CLI. Per-repo `stampver.toml` selects `semver` / `semverrun` / `d
 | Task | Command |
 |---|---|
 | CLI | `uv run stampver stamp [--stage] [--only-if-staged] [--force] [--json]` / `stampver check [--json]` |
-| Test | `uv run pytest` |
+| Test | `uv run pytest` (parallel via `pytest-xdist`: `-n auto --maxprocesses=4`) |
 | Lint / Format | `uv run ruff check .` / `uv run ruff format` |
 
 ## Conventions
@@ -17,3 +17,4 @@ Build-stamping CLI. Per-repo `stampver.toml` selects `semver` / `semverrun` / `d
 - Formats: `date` (`2026.08.11-2057`), `semver` (`v0.18.0-2026.08.11-2057`), `semverrun` (+ CI run). Date strings are never parsed as SemVer.
 - Locked legacy templates (`version.py`/`version.js`: `VERSION`/`COMMIT_HASH`/`BUILD_DATE`/`FULL_VERSION`): do not change without updating tests.
 - 64-char build hash = SHA-256 HMAC(Version+Date+Commit+Salt); treat salt handling as security-sensitive.
+- Tests run in parallel (`pytest-xdist` `-n auto --maxprocesses=4`); keep tests isolated via `tmp_path` and avoid artificial sleeps (`time.sleep`/`asyncio.sleep`) in unit tests.
