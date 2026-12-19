@@ -32,6 +32,16 @@ on:
         required: false
         default: 3
         type: number
+      artifact_name:
+        description: "Optional GitHub Actions artifact name to download before validation/upload"
+        required: false
+        default: ""
+        type: string
+      download_path:
+        description: "Destination path for the downloaded artifact"
+        required: false
+        default: "."
+        type: string
     secrets:
       CLOUDFLARE_ACCOUNT_ID:
         required: true
@@ -63,6 +73,13 @@ jobs:
       RETAIN_COUNT: ${{ inputs.retain_count }}
 
     steps:
+      - name: Download build artifact
+        if: ${{ inputs.artifact_name != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.download_path }}
+
       - name: Validate inputs and secrets
         shell: bash
         run: |
