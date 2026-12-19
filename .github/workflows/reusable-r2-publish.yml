@@ -1,0 +1,143 @@
+name: Reusable R2 Publish
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        description: "Human-readable app name for logs and summary"
+        required: true
+        type: string
+      r2_prefix:
+        description: "R2 key prefix without leading/trailing slashes (e.g. my-app)"
+        required: true
+        type: string
+      artifact_path:
+        description: "Path to the built asset file to upload"
+        required: true
+        type: string
+      manifest_path:
+        description: "Path to latest.json manifest file"
+        required: true
+        type: string
+      checksums_path:
+        description: "Path to SHA256SUMS.txt file"
+        required: true
+        type: string
+      asset_glob:
+        description: "Filename glob used to match old artifacts for pruning (e.g. MyApp_*.zip)"
+        required: true
+        type: string
+      retain_count:
+        description: "Number of most recent matching assets to keep in R2"
+        required: false
+        default: 3
+        type: number
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      R2_ACCESS_KEY_ID:
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      R2_BUCKET_NAME:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish_r2:
+    name: Publish ${{ inputs.app_name }} to R2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PREFIX: ${{ inputs.r2_prefix }}
+      ARTIFACT_PATH: ${{ inputs.artifact_path }}
+      MANIFEST_PATH: ${{ inputs.manifest_path }}
+      CHECKSUMS_PATH: ${{ inputs.checksums_path }}
+      ASSET_GLOB: ${{ inputs.asset_glob }}
+      RETAIN_COUNT: ${{ inputs.retain_count }}
+
+    steps:
+      - name: Validate inputs and secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for var in CLOUDFLARE_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY R2_BUCKET_NAME; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+          for f in "$ARTIFACT_PATH" "$MANIFEST_PATH" "$CHECKSUMS_PATH"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing required file: $f"
+              exit 1
+            fi
+          done
+          PREFIX="${R2_PREFIX#/}"
+          PREFIX="${PREFIX%/}"
+          if [ -z "$PREFIX" ]; then
+            echo "::error::r2_prefix cannot be empty"
+            exit 1
+          fi
+          echo "NORMALIZED_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+
+      - name: Upload artifact, checksums, and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          ASSET_NAME="$(basename "$ARTIFACT_PATH")"
+
+          aws s3 cp "$ARTIFACT_PATH" "s3://${R2_BUCKET_NAME}/${NORMALIZED_PREFIX}/${ASSET_NAME}" \
+            --endpoint-url "$ENDPOINT" --no-progress
+
+          aws s3 cp "$CHECKSUMS_PATH" "s3://${R2_BUCKET_NAME}/${NORMALIZED_PREFIX}/SHA256SUMS.txt" \
+            --endpoint-url "$ENDPOINT" --no-progress
+
+          aws s3 cp "$MANIFEST_PATH" "s3://${R2_BUCKET_NAME}/${NORMALIZED_PREFIX}/latest.json" \
+            --endpoint-url "$ENDPOINT" \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --no-progress
+
+      - name: Prune old artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          LISTING="$(aws s3api list-objects-v2 \
+            --bucket "$R2_BUCKET_NAME" \
+            --prefix "${NORMALIZED_PREFIX}/" \
+            --endpoint-url "$ENDPOINT" \
+            --output json)"
+
+          KEYS_TO_DELETE="$(python3 -c '
+          import fnmatch, json, os, sys
+          data = json.loads(sys.argv[1])
+          prefix = os.environ["NORMALIZED_PREFIX"] + "/"
+          pattern = os.environ["ASSET_GLOB"]
+          retain = max(0, int(float(os.environ["RETAIN_COUNT"])))
+          objs = [
+              o for o in data.get("Contents", [])
+              if o["Key"].startswith(prefix)
+              and "/" not in o["Key"][len(prefix):]
+              and fnmatch.fnmatch(o["Key"][len(prefix):], pattern)
+          ]
+          objs.sort(key=lambda o: o["LastModified"], reverse=True)
+          for o in objs[retain:]:
+              print(o["Key"])
+          ' "$LISTING")"
+
+          if [ -n "$KEYS_TO_DELETE" ]; then
+            while IFS= read -r key; do
+              echo "Pruning old R2 artifact: $key"
+              aws s3 rm "s3://${R2_BUCKET_NAME}/${key}" --endpoint-url "$ENDPOINT"
+            done <<< "$KEYS_TO_DELETE"
+          else
+            echo "No old artifacts to prune (retaining latest ${RETAIN_COUNT})."
+          fi
