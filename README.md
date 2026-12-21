@@ -65,17 +65,17 @@ Set `pyproject` explicitly when a repo uses `uv.lock` or non-standard versioning
 
 Using `pip`:
 ```bash
-pip install git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.2
+pip install git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.3
 ```
 
 Using `uv` as a global tool:
 ```bash
-uv tool install git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.2
+uv tool install git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.3
 ```
 
 Using `uv` ad-hoc in CI:
 ```bash
-uvx --from git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.2 stampver stamp
+uvx --from git+https://github.com/KaMeLoTmArMoT/stampver.git@v0.2.3 stampver stamp
 ```
 
 ### Option 2: Manual Git Build & Local Install
@@ -103,7 +103,7 @@ Add `stampver` to your project's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/KaMeLoTmArMoT/stampver
-    rev: v0.2.2
+    rev: v0.2.3
     hooks:
       # Stamp & stage automatically when code changes are staged
       - id: stampver
