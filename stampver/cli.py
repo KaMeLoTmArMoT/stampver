@@ -155,7 +155,7 @@ def main():
             print("=======================================")
 
     elif args.command == "check":
-        issues = consistency_issues(target_dir)
+        issues = consistency_issues(target_dir, config=config)
         if args.json_output:
             print(json.dumps({"consistent": not issues, "issues": issues}, indent=2))
         elif issues:

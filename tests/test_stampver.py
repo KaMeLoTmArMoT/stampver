@@ -402,3 +402,76 @@ def test_cli_stamp_only_if_staged_json(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "skipped"
     assert "Clean git index" in out["reason"]
+
+
+def test_consistency_check_skips_pyproject_when_disabled(tmp_path):
+    (tmp_path / "stampver.toml").write_text("pyproject = false\n", encoding="utf-8")
+    (tmp_path / "version.txt").write_text("0.1.0\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "9.9.9"\n', encoding="utf-8"
+    )
+    assert consistency_issues(str(tmp_path)) == []
+
+
+def test_stamp_syncs_uv_lock_when_pyproject_updated(tmp_path):
+    from unittest.mock import MagicMock, patch
+
+    (tmp_path / "version.txt").write_text("0.1.0\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    uv_lock = tmp_path / "uv.lock"
+    uv_lock.write_text("version = 1\n", encoding="utf-8")
+
+    uv_calls = []
+
+    def fake_run(cmd, cwd=None, **kwargs):
+        if cmd[0] == "/usr/bin/uv":
+            uv_calls.append((cmd, cwd))
+            uv_lock.write_text("version = 1\n# synced\n", encoding="utf-8")
+            return MagicMock(returncode=0, stdout="", stderr="")
+        return MagicMock(returncode=1, stdout="", stderr="")
+
+    with (
+        patch("stampver.engine.shutil.which", return_value="/usr/bin/uv"),
+        patch("stampver.engine.subprocess.run", side_effect=fake_run),
+    ):
+        res = stamp_workspace(str(tmp_path), bump="patch")
+
+    assert uv_calls == [(["/usr/bin/uv", "lock"], str(tmp_path))]
+    assert "pyproject.toml" in res.updated_files
+    assert "uv.lock" in res.updated_files
+    assert res.errors == []
+
+
+def test_stamp_skips_uv_lock_when_absent_or_dry_run_or_unchanged(tmp_path):
+    from unittest.mock import MagicMock, patch
+
+    (tmp_path / "version.txt").write_text("0.1.0\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+
+    uv_calls = []
+
+    def fake_run(cmd, cwd=None, **kwargs):
+        if cmd[0] == "/usr/bin/uv":
+            uv_calls.append((cmd, cwd))
+        return MagicMock(returncode=1, stdout="", stderr="")
+
+    with (
+        patch("stampver.engine.shutil.which", return_value="/usr/bin/uv"),
+        patch("stampver.engine.subprocess.run", side_effect=fake_run),
+    ):
+        # 1. No uv.lock present
+        stamp_workspace(str(tmp_path), bump="patch")
+        assert uv_calls == []
+
+        # 2. uv.lock exists, dry_run=True
+        (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        stamp_workspace(str(tmp_path), bump="patch", dry_run=True)
+        assert uv_calls == []
+
+        # 3. uv.lock exists, pyproject.toml unchanged
+        stamp_workspace(str(tmp_path))
+        assert uv_calls == []

@@ -26,7 +26,7 @@ Place in the repository root to control the format and extra targets:
 format = "semver"              # semver | semverrun | date (default: auto-detect)
 salt = ""                      # HMAC salt for build hash
 version_txt = "version.txt"    # false/omit-specific path; null to disable
-pyproject = true               # default: true (date repos opt-in via toml)
+pyproject = true               # true | false | omit (auto: true for SemVer, false for date repos)
 build_info = ["server/build_info.py"]        # build_info.py template targets
 version_py = ["app/version.py"]              # legacy version.py template targets
 version_js = ["app/static/tma/version.js"]   # window.* module targets
@@ -47,6 +47,15 @@ cache_bust_regex = '(\.(?:css|js)\?v=)[^"\'\s>]+'  # override default regex
 ### Environment overrides (CI)
 
 `BUILD_FULL_VERSION` > computed full version; `BUILD_TIMESTAMP` (`YYYY.MM.DD-HHMM`) > date; `BUILD_VERSION_BASE` > semver base; `BUILD_RUN_NUMBER` > appended in `semverrun` mode.
+
+### `pyproject.toml` & `uv.lock`
+
+`pyproject` controls whether `pyproject.toml` is stamped and checked for drift:
+- `true`: always stamp and check `pyproject.toml`.
+- `false`: skip `pyproject.toml` in both `stamp` and `check`.
+- omitted (`auto`): enabled for SemVer repos, disabled for `date` repos.
+
+Set `pyproject` explicitly when a repo uses `uv.lock` or non-standard versioning. When `pyproject.toml` is updated during `stamp` (not `--dry-run`) and a `uv.lock` file exists in the repository root, `stampver` runs `uv lock` to keep it in sync (warning softly if `uv` is unavailable or fails).
 
 ---
 

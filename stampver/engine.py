@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 
@@ -236,12 +237,14 @@ def collect_writers(root_dir: str, config: StampverConfig, ctx: VersionContext) 
     return writers
 
 
-def consistency_issues(root_dir: str) -> list[str]:
+def consistency_issues(root_dir: str, config: StampverConfig | None = None) -> list[str]:
     """Verify base version consistency across declaration files (drift gate).
 
     Date-bearing files (build_info DATE/FULL_VERSION, manifest version_name) are
     intentionally ignored - only the stable base version is compared.
     """
+    if config is None:
+        config = StampverConfig.load(root_dir)
     issues: list[str] = []
     declared: tuple[str, str] | None = None
 
@@ -260,7 +263,7 @@ def consistency_issues(root_dir: str) -> list[str]:
         register("version.txt", line)
 
     pyproject_path = os.path.join(root_dir, "pyproject.toml")
-    if os.path.isfile(pyproject_path):
+    if config.pyproject is not False and os.path.isfile(pyproject_path):
         m = re.search(r"\[project\][\s\S]*?(?=\n\[|\Z)", read_file(pyproject_path))
         if m:
             vm = re.search(r'^\s*version\s*=\s*"([^"]+)"', m.group(0), flags=re.MULTILINE)
@@ -325,7 +328,7 @@ def stamp_workspace(
             target_rel_paths = {
                 os.path.relpath(w.path, root_dir).replace("\\", "/") for w in writers
             }
-            issues = consistency_issues(root_dir)
+            issues = consistency_issues(root_dir, config=config)
 
             if only_if_staged or stage:
                 staged = get_git_staged_files(root_dir)
@@ -357,6 +360,12 @@ def stamp_workspace(
             continue
         write_if_changed(writer.path, new_content, updated_files, errors, dry_run=dry_run)
 
+    pyproject_path = os.path.abspath(os.path.join(root_dir, "pyproject.toml"))
+    uv_lock_path = os.path.join(root_dir, "uv.lock")
+    pyproject_updated = any(os.path.abspath(f) == pyproject_path for f in updated_files)
+    if pyproject_updated and not dry_run and os.path.isfile(uv_lock_path):
+        _sync_uv_lock(root_dir, uv_lock_path, updated_files, errors)
+
     staged_files: list[str] = []
     if stage and updated_files and not dry_run:
         rel_files = [os.path.relpath(f, root_dir) for f in updated_files]
@@ -372,6 +381,53 @@ def stamp_workspace(
         staged_files=staged_files,
         errors=errors,
     )
+
+
+def _sync_uv_lock(
+    root_dir: str,
+    uv_lock_path: str,
+    updated_files: list[str],
+    errors: list[str],
+) -> None:
+    """Keep uv.lock in sync when pyproject.toml was updated."""
+    uv_bin = shutil.which("uv")
+    if not uv_bin:
+        logger.warning("uv not found on PATH; skipping uv.lock sync.")
+        return
+
+    try:
+        before = read_file(uv_lock_path)
+    except OSError:
+        before = None
+
+    try:
+        res = subprocess.run(
+            [uv_bin, "lock"],
+            cwd=root_dir,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except Exception as e:
+        msg = f"Failed running uv lock: {e}"
+        logger.warning(msg)
+        errors.append(msg)
+        return
+
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        msg = f"uv lock failed (exit {res.returncode}){f': {detail}' if detail else ''}"
+        logger.warning(msg)
+        errors.append(msg)
+        return
+
+    try:
+        after = read_file(uv_lock_path)
+    except OSError:
+        after = None
+
+    if before is not None and after is not None and after != before:
+        updated_files.append(uv_lock_path)
 
 
 def write_if_changed(
