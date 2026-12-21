@@ -179,6 +179,11 @@ stampver/
 
 
 
+## Release
+
+Bump `pyproject.toml` → run `uv run pytest` and `uv run ruff check .` → push to `main` → `tag-version.yml` creates tag `vX.Y.Z` if missing.
+Full portfolio runbook: `cross-agent-bridge/docs/DEPS_RUNBOOK.md`.
+
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for details.
